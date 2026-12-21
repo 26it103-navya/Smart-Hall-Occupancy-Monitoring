@@ -1,0 +1,124 @@
+
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <SPI.h>
+#include <MFRC522.h>
+
+// LCD Configuration
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+// RFID Configuration
+#define SS_PIN  5
+#define RST_PIN 4
+MFRC522 rfid(SS_PIN, RST_PIN);
+
+// Sensor and buzzer pins
+#define ENTRY_SENSOR 32
+#define EXIT_SENSOR  33
+#define BUZZER       25
+
+// Hall capacity
+#define TOTAL_SEATS 50
+
+int peopleCount = 0;
+
+// Replace these with your authorized RFID card UIDs
+String authorizedUIDs[] = {
+  "A1 B2 C3 D4",
+  "11 22 33 44"
+};
+
+bool isAuthorized(String uid) {
+  for (int i = 0; i < 2; i++) {
+    if (uid == authorizedUIDs[i]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(ENTRY_SENSOR, INPUT);
+  pinMode(EXIT_SENSOR, INPUT);
+  pinMode(BUZZER, OUTPUT);
+
+  lcd.init();
+  lcd.backlight();
+
+  SPI.begin();
+  rfid.PCD_Init();
+
+  lcd.setCursor(0, 0);
+  lcd.print("Smart Hall");
+  lcd.setCursor(0, 1);
+  lcd.print("Management");
+  delay(2000);
+}
+
+void updateDisplay() {
+  int availableSeats = TOTAL_SEATS - peopleCount;
+
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("People: ");
+  lcd.print(peopleCount);
+
+  lcd.setCursor(0, 1);
+  lcd.print("Available: ");
+  lcd.print(availableSeats);
+}
+
+void checkRFID() {
+  if (!rfid.PICC_IsNewCardPresent()) return;
+  if (!rfid.PICC_ReadCardSerial()) return;
+
+  String uid = "";
+
+  for (byte i = 0; i < rfid.uid.size; i++) {
+    if (rfid.uid.uidByte[i] < 0x10) uid += "0";
+    uid += String(rfid.uid.uidByte[i], HEX);
+    if (i < rfid.uid.size - 1) uid += " ";
+  }
+
+  uid.toUpperCase();
+
+  Serial.print("Card UID: ");
+  Serial.println(uid);
+
+  if (isAuthorized(uid)) {
+    Serial.println("Authorized Card");
+  } else {
+    Serial.println("Unauthorized Access!");
+    digitalWrite(BUZZER, HIGH);
+    delay(1000);
+    digitalWrite(BUZZER, LOW);
+  }
+
+  rfid.PICC_HaltA();
+  rfid.PCD_StopCrypto1();
+}
+
+void loop() {
+  if (digitalRead(ENTRY_SENSOR) == LOW) {
+    if (peopleCount < TOTAL_SEATS) {
+      peopleCount++;
+    }
+    delay(500);
+  }
+
+  if (digitalRead(EXIT_SENSOR) == LOW) {
+    if (peopleCount > 0) {
+      peopleCount--;
+    }
+    delay(500);
+  }
+
+  checkRFID();
+  updateDisplay();
+
+  if (peopleCount >= TOTAL_SEATS) {
+    Serial.println("Hall Full! Please Go to Another Hall.");
+  }
+}
